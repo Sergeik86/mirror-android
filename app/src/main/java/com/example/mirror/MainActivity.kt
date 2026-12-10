@@ -2,6 +2,7 @@ package com.example.mirror
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Bundle
@@ -96,6 +97,19 @@ fun MirrorScreen() {
         return
     }
 
+    val prefs = remember {
+        context.getSharedPreferences("mirror_prefs", Context.MODE_PRIVATE)
+    }
+    var showGuide by remember {
+        mutableStateOf(!prefs.getBoolean("onboarding_shown", false))
+    }
+
+    LaunchedEffect(showGuide) {
+        if (showGuide) {
+            prefs.edit().putBoolean("onboarding_shown", true).apply()
+        }
+    }
+
     var camera by remember { mutableStateOf<Camera?>(null) }
     var useFrontCamera by remember { mutableStateOf(true) }
     var lightOn by remember { mutableStateOf(false) }
@@ -151,8 +165,8 @@ fun MirrorScreen() {
         }
     }
 
-    LaunchedEffect(showControls, interactionTick) {
-        if (showControls) {
+    LaunchedEffect(showControls, interactionTick, showGuide) {
+        if (showControls && !showGuide) {
             delay(5000L)
             showControls = false
         }
@@ -263,13 +277,30 @@ fun MirrorScreen() {
                         .height(4.dp)
                         .background(Color.White.copy(alpha = 0.5f), MaterialTheme.shapes.small)
                 )
-                Slider(
-                    value = zoom,
-                    onValueChange = {
-                        zoom = it
-                        interactionTick++
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Slider(
+                        value = zoom,
+                        onValueChange = {
+                            zoom = it
+                            interactionTick++
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            showGuide = true
+                            interactionTick++
+                        },
+                        modifier = Modifier.size(40.dp),
+                        contentPadding = PaddingValues(0.dp)
+                    ) {
+                        Text("?", color = Color.White, maxLines = 1)
                     }
-                )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -325,6 +356,36 @@ fun MirrorScreen() {
                     }
                 }
             }
+        }
+
+        if (showGuide) {
+            AlertDialog(
+                onDismissRequest = {
+                    showGuide = false
+                    interactionTick++
+                },
+                title = { Text("Как пользоваться") },
+                text = {
+                    Text(
+                        "• Тап — панель (прячется за 5 сек или свайпом вниз)\n" +
+                        "• Два пальца / ползунок — зум\n" +
+                        "• Свет — рамка + яркость (на тыловой — вспышка)\n" +
+                        "• Белый / Тёплый — тон рамки\n" +
+                        "• Пауза / Живое — стоп-кадр\n" +
+                        "• Тыловая / Фронт — смена камеры"
+                    )
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            showGuide = false
+                            interactionTick++
+                        }
+                    ) {
+                        Text("Понятно")
+                    }
+                }
+            )
         }
     }
 }
