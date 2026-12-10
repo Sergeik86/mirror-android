@@ -16,9 +16,16 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -84,6 +91,7 @@ fun MirrorScreen() {
     var warmLight by remember { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(0f) }
     var frozen by remember { mutableStateOf<Bitmap?>(null) }
+    var showControls by remember { mutableStateOf(false) }
 
     val previewView = remember {
         PreviewView(context).apply {
@@ -130,7 +138,15 @@ fun MirrorScreen() {
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { showControls = !showControls }
+    ) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
 
         frozen?.let { bmp ->
@@ -151,41 +167,53 @@ fun MirrorScreen() {
             )
         }
 
-        Column(
+        AnimatedVisibility(
+            visible = showControls,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .safeDrawingPadding()
                 .padding(16.dp)
-                .background(Color.Black.copy(alpha = 0.5f), MaterialTheme.shapes.large)
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Slider(value = zoom, onValueChange = { zoom = it })
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color.Black.copy(alpha = 0.5f), MaterialTheme.shapes.large)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Button(
-                    onClick = { lightOn = !lightOn },
-                    modifier = Modifier.weight(1f)
+                Slider(value = zoom, onValueChange = { zoom = it })
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(if (lightOn) "Свет: вкл" else "Свет")
-                }
-                Button(
-                    onClick = { warmLight = !warmLight },
-                    enabled = lightOn,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(if (warmLight) "Тёплый" else "Белый")
-                }
-                Button(
-                    onClick = {
-                        frozen = if (frozen == null) previewView.bitmap else null
-                    },
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(if (frozen == null) "Пауза" else "Живое")
+                    Button(
+                        onClick = { lightOn = !lightOn },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (lightOn) "Свет: вкл" else "Свет")
+                    }
+                    Button(
+                        onClick = { warmLight = !warmLight },
+                        enabled = lightOn,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (warmLight) "Тёплый" else "Белый")
+                    }
+                    Button(
+                        onClick = {
+                            frozen = if (frozen == null) previewView.bitmap else null
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(if (frozen == null) "Пауза" else "Живое")
+                    }
                 }
             }
         }
