@@ -17,6 +17,33 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Generate Android mipmap icons
+        run: |
+          set -euo pipefail
+          SRC="assets/icon.png"
+          RES="app/src/main/res"
+
+          if ! command -v convert >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y imagemagick
+          fi
+
+          rm -rf "$RES/mipmap-anydpi-v26"
+
+          for spec in \
+            "mipmap-mdpi:48" \
+            "mipmap-hdpi:72" \
+            "mipmap-xhdpi:96" \
+            "mipmap-xxhdpi:144" \
+            "mipmap-xxxhdpi:192"
+          do
+            dir="${spec%%:*}"
+            size="${spec##*:}"
+            mkdir -p "$RES/$dir"
+            rm -f "$RES/$dir"/ic_launcher*.webp
+            convert "$SRC" -resize "${size}x${size}" "PNG32:$RES/$dir/ic_launcher.png"
+            cp "$RES/$dir/ic_launcher.png" "$RES/$dir/ic_launcher_round.png"
+          done
       - run: gradle assembleDebug
       - uses: actions/upload-artifact@v4
         with:
