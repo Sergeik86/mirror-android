@@ -25,6 +25,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -33,14 +37,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,11 +97,19 @@ fun MirrorScreen() {
     }
 
     var camera by remember { mutableStateOf<Camera?>(null) }
+    var useFrontCamera by remember { mutableStateOf(true) }
     var lightOn by remember { mutableStateOf(false) }
     var warmLight by remember { mutableStateOf(false) }
     var zoom by remember { mutableFloatStateOf(0f) }
     var frozen by remember { mutableStateOf<Bitmap?>(null) }
     var showControls by remember { mutableStateOf(false) }
+    var interactionTick by remember { mutableIntStateOf(0) }
+    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+
+    val screenLightOn = lightOn && useFrontCamera
+    val torchOn = lightOn && !useFrontCamera
+    val hasFlash = camera?.cameraInfo?.hasFlashUnit() == true
+    val dismissThresholdPx = with(LocalDensity.current) { 72.dp.toPx() }
 
     val previewView = remember {
         PreviewView(context).apply {
@@ -100,19 +118,25 @@ fun MirrorScreen() {
         }
     }
 
-    LaunchedEffect(previewView, lifecycleOwner) {
+    LaunchedEffect(previewView, lifecycleOwner, useFrontCamera) {
         val future = ProcessCameraProvider.getInstance(context)
         future.addListener({
             val provider = future.get()
             val preview = Preview.Builder().build().also {
                 it.surfaceProvider = previewView.surfaceProvider
             }
+            val selector = if (useFrontCamera) {
+                CameraSelector.DEFAULT_FRONT_CAMERA
+            } else {
+                CameraSelector.DEFAULT_BACK_CAMERA
+            }
             provider.unbindAll()
             camera = provider.bindToLifecycle(
                 lifecycleOwner,
-                CameraSelector.DEFAULT_FRONT_CAMERA,
+                selector,
                 preview
             )
+            camera?.cameraControl?.setLinearZoom(zoom * 0.5f)
         }, ContextCompat.getMainExecutor(context))
     }
 
@@ -120,16 +144,34 @@ fun MirrorScreen() {
         camera?.cameraControl?.setLinearZoom(zoom * 0.5f)
     }
 
-    DisposableEffect(activity, lifecycleOwner, lightOn) {
+    LaunchedEffect(camera, torchOn) {
+        val cam = camera ?: return@LaunchedEffect
+        if (cam.cameraInfo.hasFlashUnit()) {
+            cam.cameraControl.enableTorch(torchOn)
+        }
+    }
+
+    LaunchedEffect(showControls, interactionTick) {
+        if (showControls) {
+            delay(5000L)
+            showControls = false
+        }
+    }
+
+    LaunchedEffect(showControls) {
+        if (!showControls) dragOffsetY = 0f
+    }
+
+    DisposableEffect(activity, lifecycleOwner, screenLightOn) {
         fun applyBrightness(value: Float) {
             val win = activity?.window ?: return
             win.attributes = win.attributes.apply { screenBrightness = value }
         }
 
-        applyBrightness(if (lightOn) 1f else -1f)
+        applyBrightness(if (screenLightOn) 1f else -1f)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE) applyBrightness(-1f)
-            if (event == Lifecycle.Event.ON_RESUME && lightOn) applyBrightness(1f)
+            if (event == Lifecycle.Event.ON_RESUME && screenLightOn) applyBrightness(1f)
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
@@ -142,10 +184,21 @@ fun MirrorScreen() {
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .pointerInput(Unit) {
+                detectTransformGestures { _, _, gestureZoom, _ ->
+                    if (abs(gestureZoom - 1f) > 0.005f) {
+                        zoom = (zoom + (gestureZoom - 1f) * 0.8f).coerceIn(0f, 1f)
+                        if (showControls) interactionTick++
+                    }
+                }
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
-            ) { showControls = !showControls }
+            ) {
+                showControls = !showControls
+                if (showControls) interactionTick++
+            }
     ) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
 
@@ -158,7 +211,7 @@ fun MirrorScreen() {
             )
         }
 
-        if (lightOn) {
+        if (screenLightOn) {
             val borderColor = if (warmLight) Color(0xFFFFE4B5) else Color.White
             Box(
                 modifier = Modifier
@@ -179,40 +232,96 @@ fun MirrorScreen() {
         ) {
             Column(
                 modifier = Modifier
+                    .offset { IntOffset(0, dragOffsetY.roundToInt()) }
                     .fillMaxWidth()
                     .background(Color.Black.copy(alpha = 0.5f), MaterialTheme.shapes.large)
+                    .draggable(
+                        orientation = Orientation.Vertical,
+                        state = rememberDraggableState { delta ->
+                            dragOffsetY = (dragOffsetY + delta).coerceAtLeast(0f)
+                            interactionTick++
+                        },
+                        onDragStopped = {
+                            if (dragOffsetY > dismissThresholdPx) {
+                                showControls = false
+                            } else {
+                                dragOffsetY = 0f
+                            }
+                        }
+                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null
-                    ) {}
+                    ) { interactionTick++ }
                     .padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Slider(value = zoom, onValueChange = { zoom = it })
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .width(36.dp)
+                        .height(4.dp)
+                        .background(Color.White.copy(alpha = 0.5f), MaterialTheme.shapes.small)
+                )
+                Slider(
+                    value = zoom,
+                    onValueChange = {
+                        zoom = it
+                        interactionTick++
+                    }
+                )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
-                        onClick = { lightOn = !lightOn },
-                        modifier = Modifier.weight(1f)
+                        onClick = {
+                            lightOn = !lightOn
+                            interactionTick++
+                        },
+                        enabled = useFrontCamera || hasFlash,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                     ) {
-                        Text(if (lightOn) "Свет: вкл" else "Свет")
-                    }
-                    Button(
-                        onClick = { warmLight = !warmLight },
-                        enabled = lightOn,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(if (warmLight) "Тёплый" else "Белый")
+                        Text(if (lightOn) "Свет: вкл" else "Свет", maxLines = 1)
                     }
                     Button(
                         onClick = {
-                            frozen = if (frozen == null) previewView.bitmap else null
+                            warmLight = !warmLight
+                            interactionTick++
                         },
-                        modifier = Modifier.weight(1f)
+                        enabled = screenLightOn,
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
                     ) {
-                        Text(if (frozen == null) "Пауза" else "Живое")
+                        Text(if (warmLight) "Тёплый" else "Белый", maxLines = 1)
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            frozen = if (frozen == null) previewView.bitmap else null
+                            interactionTick++
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                    ) {
+                        Text(if (frozen == null) "Пауза" else "Живое", maxLines = 1)
+                    }
+                    Button(
+                        onClick = {
+                            frozen = null
+                            lightOn = false
+                            useFrontCamera = !useFrontCamera
+                            interactionTick++
+                        },
+                        modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp)
+                    ) {
+                        Text(if (useFrontCamera) "Тыловая" else "Фронт", maxLines = 1)
                     }
                 }
             }
